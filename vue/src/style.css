@@ -6,7 +6,7 @@ body, html {
   padding: 0;
   font-family: Arial, sans-serif;
   background-color: rgb(55,100,0);
-  background-image: url(vert.png);
+  background-image: url('/vert.png');
   color: white;
   width: 100%;
   height: 100%;

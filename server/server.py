@@ -1,5 +1,6 @@
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from ultralytics import YOLO
 from transformers import EfficientNetImageProcessor, EfficientNetForImageClassification
 from PIL import Image
@@ -12,6 +13,7 @@ import secrets
 from pydantic import BaseModel
 import tempfile
 import fcntl
+from pathlib import Path
 
 # ======================
 # CONFIG
@@ -159,7 +161,7 @@ def safe_write_json(path, data):
 
 
 def perform_check_user(group_id, user_id):
-    """Return same structure as /check_user for reuse by other routes."""
+    """Return same structure as /api/check_user for reuse by other routes."""
     groups = safe_read_json('groups.json')
     if not groups:
         return {"connected": False}
@@ -175,14 +177,14 @@ def perform_check_user(group_id, user_id):
 # ======================
 # ROUTES
 # ======================
-@app.get("/")
-def root():
+@app.get("/api/")
+def api_root():
     return {"status": "server running"}
 
 from fastapi import Form
 
 # Nouvelle version de /detect qui prend aussi user_id et group_id
-@app.post("/detect")
+@app.post("/api/detect")
 async def detect_birds(
     file: UploadFile = File(...),
     user_id: int = Form(...),
@@ -241,7 +243,7 @@ async def detect_birds(
         "total_points": user_total_points
     }
 
-@app.post("/create_group")
+@app.post("/api/create_group")
 def create_group():
     print("Creating group...")
     groups_file = "groups.json"
@@ -289,7 +291,7 @@ class JoinRequest(BaseModel):
     name: str
 
 
-@app.post("/join_group")
+@app.post("/api/join_group")
 def join_group(req: JoinRequest):
     groups_file = "groups.json"
     groups = safe_read_json(groups_file)
@@ -350,7 +352,7 @@ class GetGroupInfoRequest(BaseModel):
 
 
 # Route pour obtenir les infos du groupe (admin seulement)
-@app.post("/get_group_info")
+@app.post("/api/get_group_info")
 def get_group_info(req: GetGroupInfoRequest):
     groups_file = "groups.json"
     groups = safe_read_json(groups_file)
@@ -383,7 +385,7 @@ class StopGroupRequest(BaseModel):
     admin_id: int
 
 
-@app.post("/stop_group")
+@app.post("/api/stop_group")
 def stop_group(req: StopGroupRequest):
     groups_file = "groups.json"
     groups = safe_read_json(groups_file)
@@ -447,7 +449,7 @@ class DeleteUserRequest(BaseModel):
     target_user_name: str = None
 
 
-@app.post("/delete_user")
+@app.post("/api/delete_user")
 def delete_user(req: DeleteUserRequest):
     groups_file = "groups.json"
     groups = safe_read_json(groups_file)
@@ -515,6 +517,23 @@ def delete_user(req: DeleteUserRequest):
 
     return {"success": False, "error": "invalid request"}
 
-@app.post("/check_user")
+@app.post("/api/check_user")
 def check_user(req: CheckUserRequest):
     return perform_check_user(req.group_id, req.user_id)
+
+
+def resolve_web_dist_dir():
+    server_dir = Path(__file__).resolve().parent
+    candidates = [
+        server_dir / "dist",
+        server_dir.parent / "vue" / "dist",
+    ]
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_dir():
+            return candidate
+    return None
+
+
+web_dist_dir = resolve_web_dist_dir()
+if web_dist_dir:
+    app.mount("/", StaticFiles(directory=str(web_dist_dir), html=True), name="frontend")
