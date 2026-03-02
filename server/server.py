@@ -16,7 +16,6 @@ import fcntl
 # ======================
 # CONFIG
 # ======================
-OUTPUT_IMAGE = "result.webp"
 MAPPING_FILE = "mapping_norway.json"
 
 # ======================
@@ -107,7 +106,8 @@ def analyze_image(image_bytes):
 
         bird_id += 1
 
-    cv2.imwrite(OUTPUT_IMAGE, img)
+    # Do not write a persistent result image for this personal project
+    # (previously wrote `result.webp`). Image is kept in-memory only.
 
     with open("birds_detected.json", "w", encoding="utf-8") as f:
         json.dump(birds, f, indent=4, ensure_ascii=False)
@@ -169,7 +169,7 @@ def perform_check_user(group_id, user_id):
                 return {"connected": True, "role": "admin"}
             for user in group.get("users", []):
                 if isinstance(user, dict) and user.get("id") == user_id:
-                    return {"connected": True, "role": "user", "point": user.get("point", 0)}
+                    return {"connected": True, "role": "user", "point": user.get("point", 0), "name": user.get("name")}
     return {"connected": False}
 
 # ======================
@@ -251,10 +251,10 @@ def create_group():
     existing_user_ids = {u.get("id") for g in groups if isinstance(g, dict) for u in g.get("users", []) if isinstance(u, dict)}
     existing_admin_ids = {g.get("admin_id") for g in groups if isinstance(g, dict)}
 
-    # generate a unique random id (6-digit)
+    # generate a unique random id (3-digit)
     new_group_id = None
     for _ in range(1000):
-        candidate = secrets.randbelow(900000) + 100000
+        candidate = secrets.randbelow(900) + 100
         if candidate not in existing_group_ids:
             new_group_id = candidate
             break
@@ -262,10 +262,10 @@ def create_group():
     if new_group_id is None:
         return {"success": False, "error": "unable to generate unique group id"}
 
-    # generate admin_id (6-digit) not colliding with existing ids
+    # generate admin_id (3-digit) not colliding with existing ids
     new_admin_id = None
     for _ in range(1000):
-        candidate = secrets.randbelow(900000) + 100000
+        candidate = secrets.randbelow(900) + 100
         if candidate not in existing_user_ids and candidate not in existing_admin_ids:
             new_admin_id = candidate
             break
@@ -308,9 +308,17 @@ def join_group(req: JoinRequest):
     existing_user_ids = {u.get("id") for gg in groups for u in gg.get("users", []) if isinstance(u, dict)}
     existing_admin_ids = {gg.get("admin_id") for gg in groups if isinstance(gg, dict)}
 
+    # check duplicate name in target group (case-insensitive)
+    target_users = target.get("users", []) or []
+    normalized_new_name = (req.name or "").strip().lower()
+    if normalized_new_name:
+        for u in target_users:
+            if isinstance(u, dict) and (u.get("name") or "").strip().lower() == normalized_new_name:
+                return {"success": False, "error": "nom déjà utilisé"}
+
     new_user_id = None
     for _ in range(1000):
-        candidate = secrets.randbelow(900000) + 100000
+        candidate = secrets.randbelow(900) + 100
         if candidate not in existing_user_ids and candidate not in existing_admin_ids:
             new_user_id = candidate
             break
@@ -396,8 +404,19 @@ def stop_group(req: StopGroupRequest):
     if target_group.get("admin_id") != req.admin_id:
         return {"success": False, "error": "not admin"}
 
-    # Calculer le classement par points (sanitiser avant renvoi)
+    # Récupérer la liste utilisateurs
     users = target_group.get("users", []) or []
+
+    # Si pas d'utilisateurs, ne pas renvoyer de classement final
+    if len(users) == 0:
+        try:
+            del groups[target_idx]
+            safe_write_json(groups_file, groups)
+        except IOError:
+            return {"success": False, "error": "failed to delete group"}
+        return {"success": True}
+
+    # Calculer le classement par points (sanitiser avant renvoi)
     ranking = sorted(users, key=lambda u: u.get("point", 0), reverse=True)
     ranking_sanitized = []
     for u in ranking:

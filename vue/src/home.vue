@@ -18,28 +18,50 @@
         </div>
     </div>
     <div v-if="connected && role === 'admin'" id="admin">
-        <p>Connecté en tant qu'admin</p>
-        <p><b>Code du groupe :</b> {{ user && user.group_id }}</p>
-        <div>
-            <b>Utilisateurs connectés :</b>
-            <ul>
-                <li v-for="u in sortedGroupUsers" :key="u.id">
-                    {{ u.name }} — {{ u.point || 0 }} point{{ u.point === 1 ? '' : 's' }}
-                    <button style="margin-left:0.5em;" @click="handleDeleteUser(u.name)">Supprimer</button>
-                </li>
-            </ul>
-            <div v-if="groupInfoError" style="color:red;">{{ groupInfoError }}</div>
+        <div class="admin-panel">
+            <div class="admin-header">
+                <div class="admin-title">Espace administrateur</div>
+                <div class="group-code">Code du groupe: <span class="code">{{ user && user.group_id }}</span></div>
+            </div>
+            <div class="admin-body">
+                <div class="users-section">
+                    <div class="section-title">Utilisateurs connectés</div>
+                    <ul class="admin-list">
+                        <li v-for="u in sortedGroupUsers" :key="u.id" class="admin-user">
+                            <div class="user-info">
+                                <span class="user-name">{{ u.name }}</span>
+                                <span class="user-points">{{ u.point || 0 }} pt{{ u.point === 1 ? '' : 's' }}</span>
+                            </div>
+                            <button class="btn danger small" @click="handleDeleteUser(u.name)">Supprimer</button>
+                        </li>
+                    </ul>
+                    <div v-if="groupInfoError" class="error-text">{{ groupInfoError }}</div>
+                </div>
+                <div class="admin-actions">
+                    <button class="btn danger" @click="handleStopGroup">Arrêter le groupe</button>
+                </div>
+            </div>
         </div>
-        <div style="margin-top:1em;">
-            <button @click="handleStopGroup">Arrêter le groupe</button>
-        </div>
-        
     </div>
     <div v-else-if="connected && role === 'user'" id="connected">
-        <p>Connecté en tant qu'utilisateur</p>
-        <p><b>Points :</b> {{ user && (user.point || 0) }}</p>
-        <Picture @points-updated="handlePointsUpdated" @user-logged-out="checkUserConnection" />
-        <div style="margin-top:1em;"><button @click="handleLeaveGroup">Quitter le groupe</button></div>
+        <div class="user-panel">
+            <div class="user-header">
+                <div class="user-badge">Code: <span class="code">{{ user && user.group_id }}</span></div>
+                <div class="user-name-display" v-if="user && user.name">nom: {{ user.name }}</div>
+            </div>
+            <div class="user-body">
+                <div class="user-info">
+                    <div class="user-status">Connecté en tant qu'utilisateur</div>
+                    <div class="user-points-large"><span class="points-label">Points</span><span class="points-value">{{ user && (user.point || 0) }}</span></div>
+                </div>
+                <div class="user-camera">
+                    <Picture @points-updated="handlePointsUpdated" @user-logged-out="checkUserConnection" />
+                </div>
+                <div class="user-actions">
+                    <button class="btn" @click="handleLeaveGroup">Quitter le groupe</button>
+                </div>
+            </div>
+        </div>
     </div>
     <div v-else-if="!finalRanking" id="not_connected">
         <div class="center-wrapper" :style="{ minHeight: centerHeight ? centerHeight + 'px' : 'auto' }" v-if="!showJoinGroup">
@@ -157,6 +179,11 @@
                     if (data.connected) {
                         this.connected = true;
                         this.role = data.role;
+                        // ensure local user object contains name if server provided it
+                        if (data.name && (!user.name || user.name !== data.name)) {
+                            user.name = data.name;
+                            try { localStorage.setItem('findingBirdsUser', JSON.stringify(user)); } catch (e) {}
+                        }
                         this.user = user;
                         if (data.role === 'user' && typeof data.point !== 'undefined') {
                             // mettre à jour les points renvoyés par le serveur
@@ -217,7 +244,12 @@
                     });
                     const data = await res.json();
                     if (data.success) {
-                        this.finalRanking = data.ranking || [];
+                                // Only show final ranking modal if server returned a non-empty ranking
+                                if (data.ranking && Array.isArray(data.ranking) && data.ranking.length > 0) {
+                                    this.finalRanking = data.ranking;
+                                } else {
+                                    this.finalRanking = null;
+                                }
                         this.stopGroupInfoInterval();
                         // supprimer localStorage et marquer non connecté
                         localStorage.removeItem('findingBirdsUser');
@@ -277,6 +309,9 @@
             },
             async handleJoinGroup() {
                 this.joinGroupError = '';
+                // trim inputs
+                this.joinGroupId = String(this.joinGroupId).trim();
+                this.joinGroupName = String(this.joinGroupName).trim();
                 if (!this.joinGroupId || !this.joinGroupName) {
                     this.joinGroupError = 'Veuillez remplir tous les champs';
                     return;
@@ -293,14 +328,20 @@
                         localStorage.setItem('findingBirdsUser', JSON.stringify({
                             type: 'user',
                             group_id: Number(this.joinGroupId),
-                            id: data.id
+                            id: data.id,
+                            name: this.joinGroupName
                         }));
                         this.showJoinGroup = false;
                         this.joinGroupId = '';
                         this.joinGroupName = '';
                         this.checkUserConnection();
                     } else {
-                        this.joinGroupError = data.error || 'Erreur lors de la connexion au groupe';
+                        // server returns 'nom déjà utilisé' when duplicate
+                        if (data.error && data.error.includes('nom')) {
+                            this.joinGroupError = 'Ce pseudo est déjà utilisé dans le groupe';
+                        } else {
+                            this.joinGroupError = data.error || 'Erreur lors de la connexion au groupe';
+                        }
                     }
                 } catch (e) {
                     this.joinGroupError = 'Erreur réseau lors de la connexion au groupe';
@@ -362,7 +403,7 @@
     };
     
 </script>
-<style>
+<style scoped>
     #not_connected .center-wrapper {
         display: flex;
         justify-content: center;
@@ -376,6 +417,7 @@
     }
     button {
         padding: 10px 20px;
+        margin: 10px;
         font-size: 16px;
         background-color: #4CAF50;
         color: white;
@@ -400,7 +442,6 @@
         left: 50%;
         transform: translate(-50%, -50%);
         z-index: 1000;
-        width: 380px;
         max-width: calc(100% - 2rem);
         background: #fbfff9;
         color: #083b00;
@@ -427,14 +468,12 @@
         flex-direction: column;
         font-weight: 600;
         color: #05360a;
-        font-size: 0.95rem;
     }
-    #join-group-modal input[type="text"] {
+    #join-group-modal input {
         margin-top: 0.35rem;
         padding: 0.5rem 0.6rem;
         border: 1px solid #d6d6d6;
         border-radius: 6px;
-        font-size: 1rem;
     }
     #join-group-modal .modal-footer {
         display: flex;
@@ -505,6 +544,78 @@
         padding: 0.25rem 0.5rem;
         border-radius: 999px;
         font-weight: 700;
-        font-size: 0.95rem;
     }
+    /* Admin panel styles (harmonized with modals) */
+    #admin .admin-panel {
+        max-width: 820px;
+        margin: 1rem auto;
+        background: none; /* match modals' background */
+        color: #083b00;
+        border-radius: 8px;
+        box-shadow: 0 12px 36px rgba(0,0,0,0.12);
+        overflow: hidden;
+        font-family: inherit;
+        border: 1px solid rgba(6,64,6,0.06);
+    }
+    #admin .admin-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 0.75rem 1rem;
+        background: rgb(11,128,0);
+    }
+    #admin .admin-title { font-weight: 700; color: white; }
+    #admin .group-code .code {
+        background: rgba(255,255,255,0.06);
+        color: #083b00;
+        padding: 0.25rem 0.5rem;
+        border-radius: 6px;
+        font-weight: 700;
+        margin-left: 0.5rem;
+        border: 1px solid rgba(6,64,6,0.08);
+    }
+    #admin .admin-body { padding: 1rem; display: flex; flex-direction: column; gap: 1rem; background: #fbfff9;}
+    .admin-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .admin-user { display: flex; justify-content: space-between; align-items: center; padding: 0.5rem; border-radius: 6px; background: rgba(6,64,6,0.03); }
+    .user-info { display: flex; gap: 0.75rem; align-items: center; }
+    .user-name { font-weight: 600; color: #083b00; }
+    .user-points { background: rgb(11,128,0); color: white; padding: 0.25rem 0.5rem; border-radius: 999px; font-weight: 700; }
+    .error-text { color: #b00020; }
+    .admin-actions { display:flex; justify-content:flex-end; }
+    /* Button variations */
+    .btn.small { padding: 6px 10px; font-size: 14px; }
+    .btn.danger { background: #c62828; color: white; }
+    .btn.danger:hover { background: #b71c1c; }
+    /* Connected (user) panel styles */
+    #connected .user-panel {
+        max-width: 760px;
+        margin: 1rem auto;
+        background: none;
+        color: #083b00;
+        border-radius: 8px;
+        box-shadow: 0 12px 36px rgba(0,0,0,0.12);
+        border: 1px solid rgba(6,64,6,0.06);
+        overflow: hidden;
+    }
+    #connected .user-header {
+        display:flex;
+        justify-content:space-between;
+        align-items:center;
+        padding:0.6rem 1rem;
+        background: rgb(11,128,0);
+        color: white;
+    }
+    #connected .user-name-display { margin-left: 1rem; font-weight:700; color: rgba(255,255,255,0.95); }
+    #connected .user-title { font-weight:700; }
+    #connected .user-badge .code { background: rgba(255,255,255,0.06); color: #083b00; padding:0.2rem 0.4rem; border-radius:6px; margin-left:0.4rem; font-weight:700; }
+    #connected .user-body { padding:1rem; display:flex; flex-direction:column; gap:1rem; background: #fff9fb; }
+    #connected .user-info { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+    #connected .user-status { font-weight:600; color:#083b00; }
+    #connected .user-points-large { display:flex; align-items:center; gap:0.5rem; }
+    #connected .points-label { color: rgba(8,59,0,0.8); }
+    #connected .points-value { background: rgb(11,128,0); color: white; padding:0.25rem 0.6rem; border-radius:999px; font-weight:800; }
+    #connected .user-camera { }
+    #connected .user-actions { display:flex; justify-content:flex-end; }
+    #connected .user-actions .btn { background: #c62828; color: white; }
+    #connected .user-actions .btn:hover { background: #b71c1c; }
 </style>

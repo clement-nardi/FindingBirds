@@ -1,3 +1,5 @@
 groups.json
 birds_*.json
 models
+**/__pycache__
+**/*.pyc
